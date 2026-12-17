@@ -3,8 +3,11 @@
 // TASK 4: EDIT AN EXISTING OCCURRENCE
 // ============================================
 
-session_start();
+
+require_once "auth_check.php";
+
 require_once "db_connection.php";
+require_once "csrf.php";
 
 if (!isset($_SESSION["officer_id"])) {
     header("Location: login.php");
@@ -51,6 +54,15 @@ if (!$occurrence) {
 
 // Process changes submitted through the form.
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
+
+    // Verify CSRF token before processing changes.
+    if (!verify_csrf_token($_POST["csrf_token"] ?? null)) {
+
+        $error = "Invalid security token. Please refresh the page.";
+
+    } else {
+
+
     $ob_number = trim($_POST["ob_number"] ?? "");
     $date = trim($_POST["occurrence_date"] ?? "");
     $time = trim($_POST["occurrence_time"] ?? "");
@@ -116,6 +128,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $occurrence["incident_type"] = $incident_type;
     $occurrence["description"] = $description;
 }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -135,7 +148,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         <nav>
             <a href="homepage.php">Dashboard</a>
             <a href="record_occurrence.php">Record Occurrences</a>
-            <a class="nav-logout" href="logout.php">Logout</a>
+            <form action="logout.php" method="POST">
+    <input
+        type="hidden"
+        name="csrf_token"
+        value="<?php echo htmlspecialchars(generate_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>"
+    >
+    <button type="submit" class="nav-logout">Logout</button>
+</form>
         </nav>
     </header>
 
@@ -148,8 +168,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 <div class="alert error"><?php echo htmlspecialchars($error); ?></div>
             <?php endif; ?>
 
-            <form method="POST" action="edit.php?id=<?php echo (int)$id; ?>">
-                <input type="hidden" name="id" value="<?php echo (int)$id; ?>">
+          <form method="POST" action="edit.php?id=<?php echo (int)$id; ?>">
+
+    <input type="hidden" name="id" value="<?php echo (int)$id; ?>">
+
+    <input
+        type="hidden"
+        name="csrf_token"
+        value="<?php echo htmlspecialchars(generate_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>"
+    >
 
                 <label for="ob_number">OB Number</label>
                 <input id="ob_number" type="text" name="ob_number"

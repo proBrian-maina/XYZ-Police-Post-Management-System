@@ -1,17 +1,50 @@
+
 <?php
 // ============================================
-// TASK 2: LOG OUT THE CURRENT OFFICER
+// TASK 2: SECURE OFFICER LOGOUT
 // ============================================
 
 session_start();
 
+require_once "csrf.php";
+
+// Ensure that only a valid POST request can log out.
+if ($_SERVER["REQUEST_METHOD"] !== "POST") {
+    http_response_code(405);
+    exit("Method Not Allowed");
+}
+
+// Verify the CSRF token.
+if (!verify_csrf_token($_POST["csrf_token"] ?? null)) {
+    http_response_code(403);
+    exit("Invalid security token. Please refresh and try again.");
+}
+
 // Remove all session variables.
 $_SESSION = [];
 
-// Destroy the current session.
+// Expire the session cookie.
+if (ini_get("session.use_cookies")) {
+    $params = session_get_cookie_params();
+
+    setcookie(
+        session_name(),
+        "",
+        [
+            "expires" => time() - 42000,
+            "path" => $params["path"],
+            "domain" => $params["domain"],
+            "secure" => $params["secure"],
+            "httponly" => $params["httponly"],
+            "samesite" => $params["samesite"] ?? "Lax"
+        ]
+    );
+}
+
+// Destroy the session.
 session_destroy();
 
-// Return the officer to the login page.
+// Redirect to login.
 header("Location: login.php");
 exit();
 ?>

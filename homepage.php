@@ -1,17 +1,11 @@
 <?php
-// ============================================
-// TASK 2 AND TASK 4: OFFICER DASHBOARD
+//  OFFICER DASHBOARD
 // Retrieve and process occurrence records.
-// ============================================
 
-session_start();
+require_once "auth_check.php";
+
 require_once "db_connection.php";
-
-// Only authenticated officers may access this page.
-if (!isset($_SESSION["officer_id"])) {
-    header("Location: login.php");
-    exit();
-}
+require_once "csrf.php";
 
 $officer_name = $_SESSION["full_name"] ?? "Officer";
 
@@ -35,8 +29,18 @@ $result = $conn->query($sql);
 
 // Store all retrieved records in a PHP array.
 $occurrences = [];
-while ($row = $result->fetch_assoc()) {
-    $occurrences[] = $row;
+
+if ($result) {
+
+    while ($row = $result->fetch_assoc()) {
+        $occurrences[] = $row;
+    }
+
+} else {
+
+    error_log("Dashboard query failed: " . $conn->error);
+
+    die("Unable to retrieve occurrence records. Please try again later.");
 }
 
 // Calculate the total number of occurrence records.
@@ -74,6 +78,96 @@ if ($total_occurrences > 0) {
 
     $most_common = implode(", ", $most_common_types);
 }
+
+// DASHBOARD SEARCH AND INCIDENT FILTER
+$search_keyword = trim($_GET["keyword"] ?? "");
+$selected_type = trim($_GET["incident_type"] ?? "");
+
+$display_occurrences = $occurrences;
+
+$allowed_types = [
+    "Theft",
+    "Assault",
+    "Fraud",
+    "Traffic Accident",
+    "Missing Person",
+    "Burglary"
+];
+
+// Validate selected incident type.
+if (
+    $selected_type !== "" &&
+    !in_array($selected_type, $allowed_types, true)
+) {
+    $selected_type = "";
+}
+
+if ($search_keyword !== "" || $selected_type !== "") {
+
+    $search_sql = "
+        SELECT id, ob_number, occurrence_date, occurrence_time,
+               complainant_name, incident_type, description
+        FROM occurrences
+        WHERE 1=1
+    ";
+
+    $params = [];
+    $types = "";
+
+    if ($search_keyword !== "") {
+        $search_sql .= "
+            AND (
+                ob_number LIKE ?
+                OR complainant_name LIKE ?
+                OR incident_type LIKE ?
+                OR description LIKE ?
+            )
+        ";
+
+        $search_term = "%" . $search_keyword . "%";
+
+        $params = array_merge($params, [
+            $search_term,
+            $search_term,
+            $search_term,
+            $search_term
+        ]);
+
+        $types .= "ssss";
+    }
+
+    if ($selected_type !== "") {
+        $search_sql .= " AND incident_type = ?";
+        $params[] = $selected_type;
+        $types .= "s";
+    }
+
+    $search_sql .= " ORDER BY id DESC";
+
+    $search_stmt = $conn->prepare($search_sql);
+
+    if (!$search_stmt) {
+        error_log("Dashboard search preparation failed: " . $conn->error);
+        die("Unable to search occurrence records.");
+    }
+
+    $search_stmt->bind_param($types, ...$params);
+
+    if (!$search_stmt->execute()) {
+        error_log("Dashboard search failed: " . $search_stmt->error);
+        die("Unable to retrieve search results.");
+    }
+
+    $search_result = $search_stmt->get_result();
+    $display_occurrences = [];
+
+    while ($row = $search_result->fetch_assoc()) {
+        $display_occurrences[] = $row;
+    }
+
+    $search_stmt->close();
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -93,7 +187,18 @@ if ($total_occurrences > 0) {
         <nav>
             <a href="homepage.php">Dashboard</a>
             <a href="record_occurrence.php">Record Occurrences</a>
-            <a class="nav-logout" href="logout.php">Logout</a>
+
+           <form action="logout.php" method="POST">
+    <input
+        type="hidden"
+        name="csrf_token"
+        value="<?php echo htmlspecialchars(generate_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>"
+    >
+
+    <button type="submit" class="nav-logout">
+        Logout
+    </button>
+</form>
         </nav>
     </header>
 
@@ -122,6 +227,45 @@ if ($total_occurrences > 0) {
         </section>
 
         <section class="panel">
+            <div class="search-container">
+
+    <h3>Search Occurrence Records</h3>
+
+    <form method="GET" action="homepage.php" id="searchForm">
+
+        <input
+            type="search"
+            id="searchInput"
+            name="keyword"
+            placeholder="Search OB Number, complainant, incident..."
+            value="<?php echo htmlspecialchars($search_keyword, ENT_QUOTES, 'UTF-8'); ?>"
+        >
+        <select name="incident_type" id="incidentTypeFilter">
+    <option value="">All Incident Types</option>
+
+    <?php foreach ($allowed_types as $type): ?>
+        <option value="<?php echo htmlspecialchars($type, ENT_QUOTES, 'UTF-8'); ?>"
+            <?php echo ($selected_type === $type) ? "selected" : ""; ?>>
+            <?php echo htmlspecialchars($type, ENT_QUOTES, 'UTF-8'); ?>
+        </option>
+    <?php endforeach; ?>
+</select>
+
+        <button type="submit" class="btn">
+            Search
+        </button>
+
+        <button type="button" class="btn btn-secondary" id="clearSearch">
+            Clear
+        </button>
+
+    </form>
+
+    <p id="searchStatus" class="muted" aria-live="polite">
+        <?php echo count($display_occurrences); ?> record(s) displayed.
+    </p>
+
+</div>
             <div class="section-heading">
                 <div>
                     <h2>Occurrences by Incident Type</h2>
@@ -162,9 +306,12 @@ if ($total_occurrences > 0) {
                             <th>Actions</th>
                         </tr>
                     </thead>
-                    <tbody>
-                    <?php if (!empty($occurrences)): ?>
-                        <?php foreach ($occurrences as $occurrence): ?>
+
+                    <tbody id="occurrenceResults">
+
+<?php if (!empty($display_occurrences)): ?>
+
+    <?php foreach ($display_occurrences as $occurrence): ?>
                             <tr>
                                 <td><?php echo (int)$occurrence["id"]; ?></td>
                                 <td><?php echo htmlspecialchars($occurrence["ob_number"]); ?></td>
@@ -189,6 +336,8 @@ if ($total_occurrences > 0) {
                     </tbody>
                 </table>
             </div>
+            <div id="pagination" class="pagination"
+     aria-label="Occurrence record pages"></div>
         </section>
     </main>
 
@@ -196,5 +345,241 @@ if ($total_occurrences > 0) {
         &copy; 2026 XYZ Police Post - Occurrence Book Management System
     </footer>
 </div>
+
+<script>
+const searchInput = document.getElementById("searchInput");
+const searchForm = document.getElementById("searchForm");
+const resultsBody = document.getElementById("occurrenceResults");
+const searchStatus = document.getElementById("searchStatus");
+const clearSearch = document.getElementById("clearSearch");
+const pagination = document.getElementById("pagination");
+
+const rowsPerPage = 10;
+let currentPage = 1;
+
+let searchTimer;
+let activeRequest;
+
+// Create a table cell safely.
+function createCell(value, className = "") {
+
+    const cell = document.createElement("td");
+
+    cell.textContent = value ?? "";
+
+    if (className) {
+        cell.className = className;
+    }
+
+    return cell;
+}
+
+
+function applyPagination() {
+    const rows = Array.from(resultsBody.querySelectorAll("tr"));
+
+    // Handle the empty-results message.
+    const isEmpty =
+        rows.length === 1 &&
+        rows[0].querySelector(".empty-state");
+
+    if (isEmpty) {
+        pagination.replaceChildren();
+        pagination.hidden = true;
+        return;
+    }
+
+    const totalPages = Math.ceil(rows.length / rowsPerPage);
+
+    if (currentPage > totalPages) {
+        currentPage = totalPages || 1;
+    }
+
+    const start = (currentPage - 1) * rowsPerPage;
+    const end = start + rowsPerPage;
+
+    rows.forEach((row, index) => {
+        row.hidden = index < start || index >= end;
+    });
+
+    pagination.replaceChildren();
+
+    if (totalPages <= 1) {
+        pagination.hidden = true;
+        return;
+    }
+
+    pagination.hidden = false;
+
+    const previousButton = document.createElement("button");
+    previousButton.type = "button";
+    previousButton.className = "btn btn-secondary";
+    previousButton.textContent = "Previous";
+    previousButton.disabled = currentPage === 1;
+
+    previousButton.addEventListener("click", function () {
+        if (currentPage > 1) {
+            currentPage--;
+            applyPagination();
+        }
+    });
+
+    const pageInfo = document.createElement("span");
+    pageInfo.textContent =
+        "Page " + currentPage + " of " + totalPages;
+
+    const nextButton = document.createElement("button");
+    nextButton.type = "button";
+    nextButton.className = "btn btn-secondary";
+    nextButton.textContent = "Next";
+    nextButton.disabled = currentPage === totalPages;
+
+    nextButton.addEventListener("click", function () {
+        if (currentPage < totalPages) {
+            currentPage++;
+            applyPagination();
+        }
+    });
+
+    pagination.appendChild(previousButton);
+    pagination.appendChild(pageInfo);
+    pagination.appendChild(nextButton);
+}
+
+
+// Display matching records.
+function displayResults(records) {
+
+    resultsBody.replaceChildren();
+
+    if (records.length === 0) {
+
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+
+        cell.colSpan = 8;
+        cell.className = "empty-state";
+        cell.textContent = "No matching occurrence records found.";
+
+        row.appendChild(cell);
+        resultsBody.appendChild(row);
+
+    } else {
+
+        records.forEach(record => {
+
+            const row = document.createElement("tr");
+
+            row.appendChild(createCell(record.id));
+            row.appendChild(createCell(record.ob_number));
+            row.appendChild(createCell(record.occurrence_date));
+            row.appendChild(createCell(
+                (record.occurrence_time || "").substring(0, 5)
+            ));
+            row.appendChild(createCell(record.complainant_name));
+            row.appendChild(createCell(record.incident_type));
+            row.appendChild(createCell(
+                record.description,
+                "description-cell"
+            ));
+
+            const actions = document.createElement("td");
+            actions.className = "actions";
+
+            const editLink = document.createElement("a");
+            editLink.textContent = "Edit";
+            editLink.href = "edit.php?id=" + encodeURIComponent(record.id);
+
+            const deleteLink = document.createElement("a");
+            deleteLink.textContent = "Delete";
+            deleteLink.className = "delete-link";
+            deleteLink.href = "delete.php?id=" + encodeURIComponent(record.id);
+
+            actions.appendChild(editLink);
+            actions.appendChild(document.createTextNode(" "));
+            actions.appendChild(deleteLink);
+
+            row.appendChild(actions);
+
+        });
+    }
+
+    searchStatus.textContent =
+        records.length + " record(s) found.";
+
+          resultsBody.appendChild(row);
+            currentPage = 1;
+             applyPagination();
+}
+
+// Perform live search.
+async function performLiveSearch(keyword, incidentType) {
+    if (activeRequest) activeRequest.abort();
+
+    activeRequest = new AbortController();
+
+    searchStatus.textContent = "Searching...";
+
+    const params = new URLSearchParams({
+        keyword: keyword,
+        incident_type: incidentType
+    });
+
+    try {
+        const response = await fetch(
+            "search_occurrences.php?" + params.toString(),
+            { signal: activeRequest.signal }
+        );
+
+        if (!response.ok) {
+            throw new Error("Search request failed.");
+        }
+
+        const records = await response.json();
+
+        if (!Array.isArray(records)) {
+            throw new Error("Invalid search response.");
+        }
+
+        displayResults(records);
+
+    } catch (error) {
+        if (error.name !== "AbortError") {
+            searchStatus.textContent =
+                "Unable to search records. Please try again.";
+        }
+    }
+}
+
+
+// Listen for typing.
+const incidentTypeFilter =
+    document.getElementById("incidentTypeFilter");
+
+function updateLiveSearch() {
+    clearTimeout(searchTimer);
+
+    const keyword = searchInput.value.trim();
+    const incidentType = incidentTypeFilter.value;
+
+    searchTimer = setTimeout(() => {
+        performLiveSearch(keyword, incidentType);
+    }, 300);
+}
+
+searchInput.addEventListener("input", updateLiveSearch);
+
+incidentTypeFilter.addEventListener("change", updateLiveSearch);
+
+// Clear search and restore all records.
+clearSearch.addEventListener("click", function () {
+
+    window.location.href = "homepage.php";
+
+});
+// Apply pagination to the records initially loaded by PHP.
+applyPagination();
+</script>
+
 </body>
 </html>

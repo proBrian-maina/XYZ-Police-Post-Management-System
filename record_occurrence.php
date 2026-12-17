@@ -1,16 +1,13 @@
+
 <?php
 // ============================================
-// TASK 3: RECORD THREE OCCURRENCES
+// TASK 3: RECORD ONE OCCURRENCE
 // ============================================
 
-session_start();
-require_once "db_connection.php";
+require_once "auth_check.php";
 
-// Protect this page from unauthenticated access.
-if (!isset($_SESSION["officer_id"])) {
-    header("Location: login.php");
-    exit();
-}
+require_once "db_connection.php";
+require_once "csrf.php";
 
 // Incident types supplied in the assessment.
 $incident_types = [
@@ -25,62 +22,71 @@ $incident_types = [
 $errors = [];
 $success = "";
 
-// Process the three records submitted by the officer.
+// Process one occurrence submitted by the officer.
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
-    $records = $_POST["occurrences"] ?? [];
 
-    if (!is_array($records) || count($records) !== 3) {
-        $errors[] = "Please submit exactly three occurrence records.";
+    // Verify CSRF token.
+    if (!verify_csrf_token($_POST["csrf_token"] ?? null)) {
+
+        $errors[] = "Invalid security token. Please refresh the page.";
+
     } else {
-        // Prepare one INSERT statement and reuse it for all three records.
-        $stmt = $conn->prepare(
-            "INSERT INTO occurrences
-             (ob_number, occurrence_date, occurrence_time,
-              complainant_name, incident_type, description)
-             VALUES (?, ?, ?, ?, ?, ?)"
-        );
 
-        // Use a transaction so all three records are saved together.
-        $conn->begin_transaction();
+        $ob_number = trim($_POST["ob_number"] ?? "");
+        $date = trim($_POST["occurrence_date"] ?? "");
+        $time = trim($_POST["occurrence_time"] ?? "");
+        $complainant = trim($_POST["complainant_name"] ?? "");
+        $incident_type = trim($_POST["incident_type"] ?? "");
+        $description = trim($_POST["description"] ?? "");
 
-        try {
-            foreach ($records as $record) {
-                $ob_number = trim($record["ob_number"] ?? "");
-                $date = trim($record["occurrence_date"] ?? "");
-                $time = trim($record["occurrence_time"] ?? "");
-                $complainant = trim($record["complainant_name"] ?? "");
-                $incident_type = trim($record["incident_type"] ?? "");
-                $description = trim($record["description"] ?? "");
+        // Check that all required fields have values.
+        if (
+            $ob_number === "" ||
+            $date === "" ||
+            $time === "" ||
+            $complainant === "" ||
+            $incident_type === "" ||
+            $description === ""
+        ) {
+            $errors[] = "All fields are required.";
+        }
 
-                // Check that all required fields have values.
-                if (
-                    $ob_number === "" ||
-                    $date === "" ||
-                    $time === "" ||
-                    $complainant === "" ||
-                    $incident_type === "" ||
-                    $description === ""
-                ) {
-                    throw new Exception("All fields are required for each occurrence.");
-                }
+        // Validate the selected incident type.
+        if (
+            !in_array($incident_type, $incident_types, true)
+        ) {
+            $errors[] = "Please select a valid incident type.";
+        }
 
-                // Check that the selected incident is one of the six allowed types.
-                if (!in_array($incident_type, $incident_types, true)) {
-                    throw new Exception("Please select a valid incident type.");
-                }
+        // Validate the date format.
+        $date_object = DateTime::createFromFormat("!Y-m-d", $date);
 
-                // Validate the date format.
-                $date_object = DateTime::createFromFormat("!Y-m-d", $date);
-                if (!$date_object || $date_object->format("Y-m-d") !== $date) {
-                    throw new Exception("One of the dates is invalid.");
-                }
+        if (
+            !$date_object ||
+            $date_object->format("Y-m-d") !== $date
+        ) {
+            $errors[] = "Please enter a valid date.";
+        }
 
-                // Validate the time format.
-                if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $time)) {
-                    throw new Exception("One of the times is invalid.");
-                }
+        // Validate the time format.
+        if (
+            !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $time)
+        ) {
+            $errors[] = "Please enter a valid time.";
+        }
 
-                // Bind six text values to the prepared SQL statement.
+        // Save the occurrence if validation succeeds.
+        if (empty($errors)) {
+
+            $stmt = $conn->prepare(
+                "INSERT INTO occurrences
+                (ob_number, occurrence_date, occurrence_time,
+                 complainant_name, incident_type, description)
+                VALUES (?, ?, ?, ?, ?, ?)"
+            );
+
+            if ($stmt) {
+
                 $stmt->bind_param(
                     "ssssss",
                     $ob_number,
@@ -91,19 +97,28 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $description
                 );
 
-                $stmt->execute();
+                if ($stmt->execute()) {
+
+                    $success = "Occurrence record saved successfully.";
+
+                    // Generate a fresh CSRF token after submission.
+                    $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+
+                    // Clear submitted values after successful saving.
+                    $_POST = [];
+
+                } else {
+
+                    $errors[] = "Unable to save the occurrence. Please try again.";
+                }
+
+                $stmt->close();
+
+            } else {
+
+                $errors[] = "Database error. Please try again later.";
             }
-
-            // Commit only after all three records have been inserted.
-            $conn->commit();
-            $success = "All three occurrence records were saved successfully.";
-        } catch (Throwable $e) {
-            // Undo all inserts if any record fails.
-            $conn->rollback();
-            $errors[] = $e->getMessage();
         }
-
-        $stmt->close();
     }
 }
 ?>
@@ -112,88 +127,168 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Record Occurrences | XYZ Police Post</title>
+    <title>Record Occurrence | XYZ Police Post</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+
 <div class="page-shell">
+
     <header class="topbar">
         <div>
             <h1>XYZ POLICE POST</h1>
             <p>Occurrence Book Management System</p>
         </div>
+
         <nav>
             <a href="homepage.php">Dashboard</a>
             <a href="record_occurrence.php">Record Occurrences</a>
-            <a class="nav-logout" href="logout.php">Logout</a>
+
+            <form action="logout.php" method="POST">
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?php echo htmlspecialchars(generate_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>"
+                >
+                <button type="submit" class="nav-logout">Logout</button>
+            </form>
         </nav>
     </header>
 
     <main class="main-content narrow-content">
+
         <section class="panel">
-            <h2>Record Three Occurrences</h2>
-            <p class="muted">Complete all fields for each of the three records.</p>
+
+            <h2>Record New Occurrence</h2>
+
+            <p class="muted">
+                Enter the details of one occurrence at a time.
+            </p>
 
             <?php if ($success !== ""): ?>
-                <div class="alert success"><?php echo htmlspecialchars($success); ?></div>
-                <p><a href="homepage.php">View the saved records on the dashboard</a></p>
+
+                <div class="alert success">
+                    <?php echo htmlspecialchars($success, ENT_QUOTES, 'UTF-8'); ?>
+                </div>
+
+                <p>
+                    <a href="homepage.php">
+                        View saved records on the dashboard
+                    </a>
+                </p>
+
             <?php endif; ?>
 
             <?php if (!empty($errors)): ?>
+
                 <div class="alert error">
+
                     <?php foreach ($errors as $error): ?>
-                        <p><?php echo htmlspecialchars($error); ?></p>
+
+                        <p>
+                            <?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?>
+                        </p>
+
                     <?php endforeach; ?>
+
                 </div>
+
             <?php endif; ?>
 
             <form method="POST" action="record_occurrence.php">
-                <?php for ($i = 0; $i < 3; $i++): ?>
-                    <fieldset class="occurrence-card">
-                        <legend>Occurrence Record <?php echo $i + 1; ?></legend>
 
-                        <label for="ob_<?php echo $i; ?>">OB Number</label>
-                        <input id="ob_<?php echo $i; ?>" type="text"
-                               name="occurrences[<?php echo $i; ?>][ob_number]"
-                               placeholder="Example: OB001/2026" required>
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?php echo htmlspecialchars(generate_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>"
+                >
 
-                        <label for="date_<?php echo $i; ?>">Date</label>
-                        <input id="date_<?php echo $i; ?>" type="date"
-                               name="occurrences[<?php echo $i; ?>][occurrence_date]" required>
+                <label for="ob_number">OB Number</label>
 
-                        <label for="time_<?php echo $i; ?>">Time</label>
-                        <input id="time_<?php echo $i; ?>" type="time"
-                               name="occurrences[<?php echo $i; ?>][occurrence_time]" required>
+                <input
+                    type="text"
+                    id="ob_number"
+                    name="ob_number"
+                    value="<?php echo htmlspecialchars($_POST["ob_number"] ?? "", ENT_QUOTES, 'UTF-8'); ?>"
+                    placeholder="Example: OB001/2026"
+                    required
+                >
 
-                        <label for="complainant_<?php echo $i; ?>">Complainant Name</label>
-                        <input id="complainant_<?php echo $i; ?>" type="text"
-                               name="occurrences[<?php echo $i; ?>][complainant_name]"
-                               placeholder="Enter complainant's full name" required>
+                <label for="occurrence_date">Date</label>
 
-                        <label for="type_<?php echo $i; ?>">Incident Type</label>
-                        <select id="type_<?php echo $i; ?>"
-                                name="occurrences[<?php echo $i; ?>][incident_type]" required>
-                            <option value="">Select incident type</option>
-                            <?php foreach ($incident_types as $type): ?>
-                                <option value="<?php echo htmlspecialchars($type); ?>">
-                                    <?php echo htmlspecialchars($type); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
+                <input
+                    type="date"
+                    id="occurrence_date"
+                    name="occurrence_date"
+                    value="<?php echo htmlspecialchars($_POST["occurrence_date"] ?? "", ENT_QUOTES, 'UTF-8'); ?>"
+                    required
+                >
 
-                        <label for="description_<?php echo $i; ?>">Description</label>
-                        <textarea id="description_<?php echo $i; ?>"
-                                  name="occurrences[<?php echo $i; ?>][description]"
-                                  rows="4" placeholder="Describe what happened" required></textarea>
-                    </fieldset>
-                <?php endfor; ?>
+                <label for="occurrence_time">Time</label>
 
-                <button type="submit" class="btn">Save All Three Occurrences</button>
+                <input
+                    type="time"
+                    id="occurrence_time"
+                    name="occurrence_time"
+                    value="<?php echo htmlspecialchars($_POST["occurrence_time"] ?? "", ENT_QUOTES, 'UTF-8'); ?>"
+                    required
+                >
+
+                <label for="complainant_name">Complainant Name</label>
+
+                <input
+                    type="text"
+                    id="complainant_name"
+                    name="complainant_name"
+                    value="<?php echo htmlspecialchars($_POST["complainant_name"] ?? "", ENT_QUOTES, 'UTF-8'); ?>"
+                    placeholder="Enter complainant's full name"
+                    required
+                >
+
+                <label for="incident_type">Incident Type</label>
+
+                <select id="incident_type" name="incident_type" required>
+
+                    <option value="">Select incident type</option>
+
+                    <?php foreach ($incident_types as $type): ?>
+
+                        <option
+                            value="<?php echo htmlspecialchars($type, ENT_QUOTES, 'UTF-8'); ?>"
+                            <?php echo (($_POST["incident_type"] ?? "") === $type) ? "selected" : ""; ?>
+                        >
+                            <?php echo htmlspecialchars($type, ENT_QUOTES, 'UTF-8'); ?>
+                        </option>
+
+                    <?php endforeach; ?>
+
+                </select>
+
+                <label for="description">Description</label>
+
+                <textarea
+                    id="description"
+                    name="description"
+                    rows="4"
+                    placeholder="Describe what happened"
+                    required
+                ><?php echo htmlspecialchars($_POST["description"] ?? "", ENT_QUOTES, 'UTF-8'); ?></textarea>
+
+                <button type="submit" class="btn">
+                    Save Occurrence
+                </button>
+
             </form>
 
-            <p class="back-link"><a href="homepage.php">Back to Dashboard</a></p>
+            <p class="back-link">
+                <a href="homepage.php">Back to Dashboard</a>
+            </p>
+
         </section>
+
     </main>
+
 </div>
+
 </body>
 </html>

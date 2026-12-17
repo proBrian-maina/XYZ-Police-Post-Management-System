@@ -493,3 +493,67 @@ tbody tr:nth-child(even) {
         padding: 18px;
     }
 }
+
+/* =====================================
+   OCCURRENCE SEARCH
+===================================== */
+
+.search-container {
+    margin-bottom: 25px;
+}
+
+.search-container h3 {
+    margin-bottom: 12px;
+}
+
+.search-container form {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.search-container input {
+    flex: 1;
+    min-width: 220px;
+    padding: 12px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-size: 15px;
+}
+
+.search-container input:focus {
+    outline: none;
+    border-color: #2563eb;
+}
+
+.search-container button {
+    cursor: pointer;
+}
+
+.search-container p {
+    margin-top: 10px;
+}
+
+/* PAGINATION */
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 15px;
+    margin-top: 20px;
+    flex-wrap: wrap;
+}
+
+.pagination span {
+    font-weight: 600;
+    color: #333;
+}
+
+.pagination button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.pagination[hidden] {
+    display: none;
+}
